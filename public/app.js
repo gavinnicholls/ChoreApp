@@ -152,6 +152,8 @@ async function start() {
   const who = $('#cWho');
   who.replaceChildren(new Option('Either child (first to tap)', ''));
   (me.kids || []).forEach((k) => who.append(new Option('Only ' + cap(k), k)));
+  // One copy per child, each with the full pay, so every child does it and gets paid for it.
+  if ((me.kids || []).length > 1) who.append(new Option('Each child (one each, full pay)', EACH));
   show('#choreForm', me.role === 'parent');
   show('#selfForm', me.role === 'child');
   show('#chargeForm', me.role === 'parent');
@@ -237,6 +239,8 @@ async function loadBank() {
 }
 
 /* ---------------- Chores ---------------- */
+// Value of the "Each child" choice in the new chore form's Who can take it list.
+const EACH = '*each';
 const ERRORS = {
   taken: 'Someone already took that one.',
   limit: 'You are at your limit of chores at once. Finish one first.',
@@ -1011,10 +1015,12 @@ $('#choreForm').addEventListener('submit', async (e) => {
   msg.textContent = '';
   msg.classList.remove('ok');
   const mode = $('#cRepeat').value;
+  const whoVal = $('#cWho').value;
   let url = '/api/chores', body = {
     title: $('#cTitle').value, details: $('#cDetails').value, amount: $('#cAmount').value,
-    assignedTo: $('#cWho').value || null,
+    assignedTo: whoVal && whoVal !== EACH ? whoVal : null,
   };
+  if (whoVal === EACH) body.eachChild = true;
   if (mode === 'once') {
     const due = new Date($('#cDue').value);
     if (isNaN(due)) { msg.textContent = 'Pick a due date and time.'; return; }

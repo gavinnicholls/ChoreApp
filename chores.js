@@ -203,7 +203,8 @@ module.exports = function mount(app, { auth, loadUsers }) {
     const title = String(b.title || '').trim();
     const details = String(b.details || '').trim();
     const cents = parseCents(b.amount);
-    const to = b.assignedTo ? String(b.assignedTo) : null;
+    const each = b.eachChild === true;
+    const to = !each && b.assignedTo ? String(b.assignedTo) : null;
     const days = Array.isArray(b.days) ? [...new Set(b.days.map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n <= 6).sort() : [];
     const post = String(b.postTime || ''), due = String(b.dueTime || '');
     if (!title || title.length > 80) return { error: 'Give the chore a name (80 characters max).' };
@@ -217,20 +218,24 @@ module.exports = function mount(app, { auth, loadUsers }) {
     if (p2.error) return { error: p2.error };
     const part2 = p2.none ? null : p2;
     if (part2 && !part2.nextDay && part2.dueTime <= due) return { error: 'The second part must be due after the first part. Pick a later time, or the next day.' };
-    return { title, details, cents, to, days, post, due, part2 };
+    return { title, details, cents, to, each, days, post, due, part2 };
   };
   const p2Params = (v) => [v.part2 ? v.part2.title : null, v.part2 ? v.part2.dueTime : null, !!(v.part2 && v.part2.nextDay)];
 
+  // With eachChild, every child gets their own repeating chore (same name, days and pay), so each
+  // one takes, finishes and is paid for their own copy. Each copy can be edited or paused on its own.
   r.post('/recurring', needParent, wrap(async (req, res) => {
     const v = readTemplate(req.body || {});
     if (v.error) return bad(res, v.error);
+    const kids = v.each ? kidNames() : [v.to];
+    if (!kids.length) return bad(res, 'There are no children to give it to.');
     const x = await pool.query(
       `INSERT INTO chore_templates (title, details, amount_cents, assigned_to, days, post_time, due_time, created_by,
          part2_title, part2_due_time, part2_next_day)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [v.title, v.details, v.cents, v.to, v.days, v.post, v.due, req.user.name, ...p2Params(v)]);
+       SELECT $1,$2,$3,k,$5,$6,$7,$8,$9,$10,$11 FROM unnest($4::text[]) WITH ORDINALITY AS u(k, n) ORDER BY n RETURNING *`,
+      [v.title, v.details, v.cents, kids, v.days, v.post, v.due, req.user.name, ...p2Params(v)]);
     await pool.query(GENERATE, [TZ]);
-    res.json({ recurring: mapTemplate(x.rows[0]) });
+    res.json({ recurring: mapTemplate(x.rows[0]), all: x.rows.map(mapTemplate) });
   }));
 
   // Edit a repeating chore. Future copies use the new details. Today's copy changes too,
@@ -282,22 +287,28 @@ module.exports = function mount(app, { auth, loadUsers }) {
     const details = String(b.details || '').trim();
     const cents = parseCents(b.amount);
     const due = new Date(b.dueAt);
-    const to = b.assignedTo ? String(b.assignedTo) : null;
+    const each = b.eachChild === true;
+    const to = !each && b.assignedTo ? String(b.assignedTo) : null;
     if (!title || title.length > 80) return bad(res, 'Give the chore a name (80 characters max).');
     if (details.length > 1500) return bad(res, 'Instructions are too long (1500 characters max).');
     if (cents === null) return bad(res, 'Pay must be between $0 and $500.');
     if (!(due > new Date())) return bad(res, 'Pick a due time in the future.');
+    if (each && !kidNames().length) return bad(res, 'There are no children to give it to.');
     if (to && !kidNames().includes(to)) return bad(res, 'That child does not exist.');
     const p2 = readPart2(b.part2, false);
     if (p2.error) return bad(res, p2.error);
     const part2 = p2.none ? null : p2;
     if (part2 && !(part2.dueAt > due)) return bad(res, 'The second part must be due after the first part.');
+    // With eachChild, every child gets their own copy (same name, due time and full pay), so each one
+    // takes, finishes and is paid for their own copy. Otherwise one chore, for one child or either.
+    const kids = each ? kidNames() : [to];
     const x = await pool.query(
       `INSERT INTO chores (title, details, amount_cents, assigned_to, due_at, created_by, part2_title, part2_due_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [title, details, cents, to, due.toISOString(), req.user.name, part2 ? part2.title : null, part2 ? part2.dueAt.toISOString() : null]);
-    push.notify(to ? [to] : kidNames(), { title: 'New chore', body: title + (part2 ? ', then ' + part2.title : '') + ' - ' + usd(cents), tag: 'new' + x.rows[0].id });
-    res.json({ chore: map(x.rows[0]) });
+       SELECT $1,$2,$3,k,$5,$6,$7,$8 FROM unnest($4::text[]) WITH ORDINALITY AS u(k, n) ORDER BY n RETURNING *`,
+      [title, details, cents, kids, due.toISOString(), req.user.name, part2 ? part2.title : null, part2 ? part2.dueAt.toISOString() : null]);
+    const body = title + (part2 ? ', then ' + part2.title : '') + ' - ' + usd(cents);
+    for (const c of x.rows) push.notify(c.assigned_to ? [c.assigned_to] : kidNames(), { title: 'New chore', body, tag: 'new' + c.id });
+    res.json({ chore: map(x.rows[0]), chores: x.rows.map(map) });
   }));
 
   // ---- Child reports something they did on their own. The parent sets the pay. ----

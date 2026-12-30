@@ -26,6 +26,7 @@ Without `DATABASE_URL` the bank view still works and the Chores tab says chores 
 
 How chores work:
 - A parent posts a chore with a name, pay, due date and time, optional step-by-step instructions (up to 1500 characters, line breaks kept), for either child or only one.
+- To give the same chore to every child, pick **Each child (one each, full pay)** under Who can take it (it shows when there are two or more children). Each child gets their own copy with the full pay, and takes, finishes and is paid for it on their own. For a repeating chore, each child gets their own repeating chore, which can be edited or paused separately.
 - Instructions show on the chore card under an Instructions bar; on a child's own claimed chores it starts open.
 - A child taps **Take it**. The first tap wins. Each child can hold 3 at once (change with `MAX_ACTIVE_CHORES`).
 - A child taps **Mark done**. The parent sees it under "Waiting for your review" and can **Approve** or **Send back** with a note.
